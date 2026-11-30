@@ -8,11 +8,16 @@ Import-Module $ServerManagementModule
 # ----------------------------------------------------------------------[ MAIN ]
 
 function main{
-	$student1 = Get-NewStudent -last_name 'Paquet' -first_name 'Pierre Olivier' -program 'Informatique' -code 'PAQP2604'
-	Write-Host $student1.password
+	$student1 = Get-NewStudent -last_name 'Paquet' -first_name 'pierre' -program 'Gestion' -code 'PAQP2604' -Verbose
+	$student1.CreateADUser( $true )
+	$student1.AddADGroups()
+	$student1.CreateDir()
 
-	$employee1 = Get-NewEmployee -last_name 'Paquet' -first_name 'Pierre Olivier' -program 'Informatique' -type 'Personnel'
-	Write-Host $employee1.password $employee1.type $employee1.username
+	$employee1 = Get-NewEmployee -last_name 'Paquet' -first_name 'pierre' -program 'Telecommunication' -type 'Personnel' -Verbose
+	$employee1.CreateADUser( $true )
+	$employee1.AddADGroups()
+	$employee1.CreateDir()
+	
 	exit( 0 )
 }
 

@@ -1,23 +1,26 @@
 # ------------------------------------------------------------------[ CLASS.ES ]
 # --------------------[ Account ]-----------------------------------------------
 class Account {
-	static [string[]]$programs = @(
+	static [string]$server		= 'SV01-AD.paquet.lan'
+	static [string]$parent_path	= 'C:\automatisation\'
+	static [string[]]$programs	= @(
 		'Telecommunication',
 		'Gestion',
 		'Informatique'
 	)
-	static [string[]]$types = @(
-		'Etudiant',
-		'Enseignant',
-		'Personnel'
-	)
+	static [hashtable]$types	= @{
+		'Etudiant'		= @( "Etudiants",	"All" )
+		'Enseignant'	= @( "Enseignants",	"All" )
+		'Personnel'		= @( "Personnel",	"All" )
+	}
+	static [int]$max_tries	= 15
 	# Properties
 	[string]$last_name
 	[string]$first_name
 	[string]$type
 	[string]$program
 	[string]$username
-	[string]$password
+	[securestring]$password
 
 	# Constructor
 	Account(
@@ -39,7 +42,8 @@ class Account {
 	}
 
 	[void] SetPassword( [string]$pw ) {
-		$this.password = $pw
+		Write-Verbose $pw
+		$this.password = ConvertTo-SecureString -AsPlainText -Force $pw
 	}
 
 	[string] SanitizeName( [string]$name ) {
@@ -47,14 +51,24 @@ class Account {
 	}
 
 	[void] SetType ( [string]$type ) {
-		if ( $type -notin [Account]::types ) {
+		<#
+			.DESCRIPTION
+				Validates that the provided user 'type' is contained within the
+				'Account' class allowed types.
+		#>
+		if ( $type -notin [Account]::types.Keys ) {
 			throw "error: ${type}: invalid account type."
 		}
 		$this.type = $type
 	}
 
 	[void] SetProgram( [string]$program ) {
-		# Optionnal program option.
+		<#
+			.DESCRIPTION
+				Validates that the provided 'program' is either $null or empty,
+				meaning that it's optionnal, OR else if it is contained within
+				the 'Account' class allowed programs.
+		#>
 		if ( [string]::IsNullOrWhiteSpace( $program )) {
 			$this.program = $program
 			return
@@ -62,6 +76,66 @@ class Account {
 			throw "error: ${program}: invalid program."
 		}
 		$this.program = $program
+	}
+
+	[void] CreateADUser( [bool]$enabled ) {
+		$account_param = @{
+			Name					= $this.username
+			AccountPassword			= $this.password
+			Enabled					= $enabled
+			ChangePasswordAtLogon	= $enabled
+			ErrorAction				= "Stop"
+		}
+		$try = 0
+		while ( $try -lt ([Account]::max_tries) ) {
+			try {
+				New-ADUser @account_param
+				$this.username = $account_param['Name']
+				break
+			} catch {
+				Write-Host "error: $($account_param['Name']): may exists."
+				$account_param['Name'] = $this.username + "$($try + 1)"
+				Write-Host "warning: next try '$($account_param['Name'])'."
+			}
+			$try += 1
+		}
+	}
+
+	[void] AddADGroups() {
+		$user = `
+			Get-ADUser `
+				-Filter "SamAccountName -eq `"$($this.username)`"" `
+				-Server ([Account]::server)
+		if ( -not $user ) { return }
+		foreach ( $group in [Account]::types[$this.type] ) {
+			$tmp = `
+				Get-ADGroup `
+					-Filter "Name -eq `"${group}`"" `
+					-Server ([Account]::server)
+			if ( -not $tmp ) { continue }
+			try {
+				Add-ADGroupMember `
+					-Identity $tmp `
+					-Members $user `
+					-Server ([Account]::server) `
+					-ErrorAction Stop
+			} catch {
+				Write-Host `
+					"error: cannot add '$($this.username)' to '${group}' group."
+			}
+		}
+	}
+
+	[void] CreateDir() {
+		if ( (Test-Path -Path ([Account]::parent_path )) -eq $false ) {
+			New-Item -Type Directory -Path ([Account]::parent_path) | Out-Null
+		}
+		$parent_dir = if ( $this.program ) { $this.program } else { "General" }
+		$dir = Join-Path -Path ([Account]::parent_path) -ChildPath $parent_dir
+		$dir = Join-Path -path $dir -ChildPath $this.username
+		if ( (Test-Path -Path $dir) -eq $false ) {
+			New-Item -Type Directory -Path $dir | Out-Null
+		}
 	}
 }
 
@@ -86,6 +160,10 @@ class Student : Account {
 	}
 
 	[void] SetCode ( [string]$code ){
+		<#
+			.DESCRIPTION
+				Mandatory for any Student class instance.
+		#>
 		if ( $code -notmatch "^[A-Za-z]{4}[0-9]{4}$" ){
 			throw "error: ${code} :invalid student code."
 		}
